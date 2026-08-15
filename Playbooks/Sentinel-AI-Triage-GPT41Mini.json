@@ -4,36 +4,20 @@
   "parameters": {
     "PlaybookName": {
       "type": "string",
-      "defaultValue": "Sentinel-AI-Triage-GPT41Mini",
+      "defaultValue": "AI-Triage",
       "metadata": {
         "description": "Name of the Logic App playbook."
       }
     },
-    "AiGatewayUrl": {
-      "type": "string",
-      "defaultValue": "https://apim-ai-lab-swc-ph-20260807.azure-api.net/models/gpt-4-1-mini/chat/completions",
-      "metadata": {
-        "description": "Full APIM endpoint URL for the GPT 4.1 Mini chat/completions route."
-      }
-    },
-    "AiGatewayApiKey": {
+    "AiLabApimKey": {
       "type": "securestring",
       "metadata": {
-        "description": "APIM subscription key. Passed to the Ocp-Apim-Subscription-Key header."
-      }
-    },
-    "MaxTokens": {
-      "type": "int",
-      "defaultValue": 500,
-      "minValue": 50,
-      "maxValue": 50000,
-      "metadata": {
-        "description": "Maximum requested output tokens for the AI model call."
+        "description": "APIM subscription key used by the AI lab gateway. Passed to the Ocp-Apim-Subscription-Key header."
       }
     }
   },
   "variables": {
-    "MicrosoftSentinelConnectionName": "[concat('MicrosoftSentinel-', parameters('PlaybookName'))]"
+    "MicrosoftSentinelConnectionName": "[concat('azuresentinel-', parameters('PlaybookName'))]"
   },
   "resources": [
     {
@@ -47,7 +31,7 @@
         "customParameterValues": {},
         "parameterValueType": "Alternative",
         "api": {
-          "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/Azuresentinel')]"
+          "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]"
         }
       }
     },
@@ -66,79 +50,74 @@
         "state": "Enabled",
         "definition": {
           "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
-          "contentVersion": "1.0.0.0",
-          "parameters": {
-            "$connections": {
-              "type": "Object",
-              "defaultValue": {}
-            },
-            "aiGatewayUrl": {
-              "type": "String"
-            },
-            "aiGatewayApiKey": {
-              "type": "SecureString"
-            },
-            "maxTokens": {
-              "type": "Int"
-            }
-          },
-          "triggers": {
-            "Microsoft_Sentinel_incident": {
-              "type": "ApiConnectionWebhook",
+          "actions": {
+            "Add_AI_triage_comment_to_incident": {
               "inputs": {
+                "body": {
+                  "incidentArmId": "@triggerBody()?['object']?['id']",
+                  "message": "@outputs('Compose_AI_Triage_Comment')"
+                },
                 "host": {
                   "connection": {
                     "name": "@parameters('$connections')['azuresentinel']['connectionId']"
                   }
                 },
-                "body": {
-                  "callback_url": "@{listCallbackUrl()}"
-                },
-                "path": "/incident-creation"
-              }
-            }
-          },
-          "actions": {
-            "Initialize_variable_-_AI_Prompt": {
-              "type": "InitializeVariable",
-              "inputs": {
-                "variables": [
-                  {
-                    "name": "AI Prompt",
-                    "type": "string",
-                    "value": "You are helping a SOC analyst triage one Microsoft Sentinel incident.\n\nReturn a short analyst note with:\n1. Verdict: Benign, Suspicious, Malicious, or Needs human review\n2. Confidence: 0-100\n3. Why: 3 short bullets\n4. Next steps: 3 short bullets\n\nUse only the incident details below. Do not invent evidence.\n\nIncident number: @{triggerBody()?['object']?['properties']?['incidentNumber']}\nTitle: @{triggerBody()?['object']?['properties']?['title']}\nSeverity: @{triggerBody()?['object']?['properties']?['severity']}\nStatus: @{triggerBody()?['object']?['properties']?['status']}\nCreated UTC: @{triggerBody()?['object']?['properties']?['createdTimeUtc']}\nDescription: @{triggerBody()?['object']?['properties']?['description']}\nTactics: @{string(triggerBody()?['object']?['properties']?['tactics'])}\nTechniques: @{string(triggerBody()?['object']?['properties']?['techniques'])}"
-                  }
-                ]
-              },
-              "runAfter": {}
-            },
-            "HTTP_-_Call_GPT_4_1_Mini": {
-              "type": "Http",
-              "inputs": {
-                "uri": "@parameters('aiGatewayUrl')",
-                "method": "POST",
-                "headers": {
-                  "Ocp-Apim-Subscription-Key": "@parameters('aiGatewayApiKey')",
-                  "Content-Type": "application/json"
-                },
-                "body": {
-                  "messages": [
-                    {
-                      "role": "system",
-                      "content": "You are a concise cybersecurity incident triage assistant."
-                    },
-                    {
-                      "role": "user",
-                      "content": "@variables('AI Prompt')"
-                    }
-                  ],
-                  "max_tokens": "@parameters('maxTokens')",
-                  "temperature": 0.2
-                }
+                "method": "post",
+                "path": "/Incidents/Comment"
               },
               "runAfter": {
-                "Initialize_variable_-_AI_Prompt": [
+                "Compose_AI_Triage_Comment": [
                   "Succeeded"
+                ]
+              },
+              "type": "ApiConnection"
+            },
+            "Compose_AI_Triage_Comment": {
+              "inputs": "<p><i>AI-generated triage assistance. Validate before taking action.</i></p>\n<p>@{replace(replace(replace(replace(take(outputs('Result_GPT_4_1_Mini'), 1800), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br/>')}</p>",
+              "runAfter": {
+                "Result_GPT_4_1_Mini": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
+                ]
+              },
+              "type": "Compose"
+            },
+            "Compose_Incident_Triage_Prompt": {
+              "inputs": "You are helping a SOC analyst triage one Microsoft Sentinel incident.\n\nReturn a short analyst note with:\n1. Verdict: Benign, Suspicious, Malicious, or Needs human review\n2. Confidence: 0-100\n3. Why: 3 short bullets\n4. Next steps: 3 short bullets\n\nUse only the incident details below. Do not invent evidence.\n\nIncident number: @{triggerBody()?['object']?['properties']?['incidentNumber']}\nTitle: @{triggerBody()?['object']?['properties']?['title']}\nSeverity: @{triggerBody()?['object']?['properties']?['severity']}\nStatus: @{triggerBody()?['object']?['properties']?['status']}\nCreated UTC: @{triggerBody()?['object']?['properties']?['createdTimeUtc']}\nDescription: @{triggerBody()?['object']?['properties']?['description']}\nTactics: @{string(triggerBody()?['object']?['properties']?['tactics'])}\nTechniques: @{string(triggerBody()?['object']?['properties']?['techniques'])}",
+              "runAfter": {},
+              "type": "Compose"
+            },
+            "HTTP_GPT_4_1_Mini": {
+              "inputs": {
+                "body": {
+                  "max_tokens": 10000,
+                  "messages": [
+                    {
+                      "content": "You are a concise cybersecurity incident triage assistant.",
+                      "role": "system"
+                    },
+                    {
+                      "content": "@outputs('Compose_Incident_Triage_Prompt')",
+                      "role": "user"
+                    }
+                  ],
+                  "temperature": 0.2
+                },
+                "headers": {
+                  "Content-Type": "application/json",
+                  "Ocp-Apim-Subscription-Key": "@parameters('aiLabApimKey')"
+                },
+                "method": "POST",
+                "uri": "https://apim-ai-lab-swc-ph-20260807.azure-api.net/models/gpt-4-1-mini/chat/completions"
+              },
+              "runAfter": {
+                "Compose_Incident_Triage_Prompt": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
                 ]
               },
               "runtimeConfiguration": {
@@ -150,79 +129,49 @@
                     "inputs"
                   ]
                 }
-              }
-            },
-            "Compose_-_AI_Response_Text": {
-              "type": "Compose",
-              "inputs": "@{coalesce(body('HTTP_-_Call_GPT_4_1_Mini')?['choices']?[0]?['message']?['content'], 'AI model returned no response text.')}",
-              "runAfter": {
-                "HTTP_-_Call_GPT_4_1_Mini": [
-                  "Succeeded"
-                ]
-              }
-            },
-            "Compose_-_Sentinel_Comment": {
-              "type": "Compose",
-              "inputs": "<h2>AI Triage Summary</h2><p><b>Model:</b> GPT 4.1 Mini<br/><b>Incident:</b> @{triggerBody()?['object']?['properties']?['title']}<br/><b>Incident number:</b> @{triggerBody()?['object']?['properties']?['incidentNumber']}<br/><b>Severity:</b> @{triggerBody()?['object']?['properties']?['severity']}<br/><b>Incident URL:</b> @{triggerBody()?['object']?['properties']?['incidentUrl']}</p><p>@{replace(replace(replace(replace(outputs('Compose_-_AI_Response_Text'), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br/>')}</p><p><i>AI-generated triage assistance. Validate before taking action.</i></p>",
-              "runAfter": {
-                "Compose_-_AI_Response_Text": [
-                  "Succeeded"
-                ]
-              }
-            },
-            "Add_comment_to_incident": {
-              "type": "ApiConnection",
-              "inputs": {
-                "host": {
-                  "connection": {
-                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
-                  }
-                },
-                "method": "post",
-                "body": {
-                  "incidentArmId": "@triggerBody()?['object']?['id']",
-                  "message": "@outputs('Compose_-_Sentinel_Comment')"
-                },
-                "path": "/Incidents/Comment"
               },
-              "runAfter": {
-                "Compose_-_Sentinel_Comment": [
-                  "Succeeded"
-                ]
-              }
+              "type": "Http"
             },
-            "Add_AI_Triage_tag_to_incident": {
-              "type": "ApiConnection",
-              "inputs": {
-                "host": {
-                  "connection": {
-                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
-                  }
-                },
-                "method": "put",
-                "body": {
-                  "incidentArmId": "@triggerBody()?['object']?['id']",
-                  "tagsToAdd": {
-                    "TagsToAdd": [
-                      {
-                        "Tag": "AI-Triage"
-                      },
-                      {
-                        "Tag": "AI-Triage-GPT-4.1-Mini"
-                      }
-                    ]
-                  }
-                },
-                "path": "/Incidents"
-              },
+            "Result_GPT_4_1_Mini": {
+              "inputs": "@{if(equals(actions('HTTP_GPT_4_1_Mini').status, 'Succeeded'), coalesce(body('HTTP_GPT_4_1_Mini')?['choices']?[0]?['message']?['content'], string(body('HTTP_GPT_4_1_Mini'))), concat('Model call did not succeed. Status: ', actions('HTTP_GPT_4_1_Mini').status, '. Code: ', coalesce(actions('HTTP_GPT_4_1_Mini').code, 'n/a')))}",
               "runAfter": {
-                "Add_comment_to_incident": [
-                  "Succeeded"
+                "HTTP_GPT_4_1_Mini": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
                 ]
-              }
+              },
+              "type": "Compose"
             }
           },
-          "outputs": {}
+          "contentVersion": "1.0.0.0",
+          "outputs": {},
+          "parameters": {
+            "$connections": {
+              "defaultValue": {},
+              "type": "Object"
+            },
+            "aiLabApimKey": {
+              "type": "SecureString"
+            }
+          },
+          "triggers": {
+            "Microsoft_Sentinel_incident": {
+              "inputs": {
+                "body": {
+                  "callback_url": "@{listCallbackUrl()}"
+                },
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "path": "/incident-creation"
+              },
+              "type": "ApiConnectionWebhook"
+            }
+          }
         },
         "parameters": {
           "$connections": {
@@ -230,7 +179,7 @@
               "azuresentinel": {
                 "connectionId": "[resourceId('Microsoft.Web/connections', variables('MicrosoftSentinelConnectionName'))]",
                 "connectionName": "[variables('MicrosoftSentinelConnectionName')]",
-                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/Azuresentinel')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]",
                 "connectionProperties": {
                   "authentication": {
                     "type": "ManagedServiceIdentity"
@@ -239,14 +188,8 @@
               }
             }
           },
-          "aiGatewayUrl": {
-            "value": "[parameters('AiGatewayUrl')]"
-          },
-          "aiGatewayApiKey": {
-            "value": "[parameters('AiGatewayApiKey')]"
-          },
-          "maxTokens": {
-            "value": "[parameters('MaxTokens')]"
+          "aiLabApimKey": {
+            "value": "[parameters('AiLabApimKey')]"
           }
         }
       }
