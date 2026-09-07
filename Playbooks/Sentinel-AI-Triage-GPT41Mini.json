@@ -51,42 +51,222 @@
         "definition": {
           "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
           "actions": {
-            "Add_AI_triage_comment_to_incident": {
-              "inputs": {
-                "body": {
-                  "incidentArmId": "@triggerBody()?['object']?['id']",
-                  "message": "@outputs('Compose_AI_Triage_Comment')"
+            "Stage_1_-_Normalize_Incident_and_Prepare_Variables": {
+              "type": "Scope",
+              "actions": {
+                "Initialize_Variable_-_Workflow": {
+                  "type": "InitializeVariable",
+                  "inputs": {
+                    "variables": [
+                      {
+                        "name": "Workflow",
+                        "type": "Object",
+                        "value": {
+                          "stage": "Stage 1 - Normalize Incident",
+                          "workflowName": "@workflow()?['name']",
+                          "runId": "@workflow()?['run']?['name']",
+                          "aiGateway": {
+                            "model": "gpt-4.1-mini",
+                            "endpoint": "https://apim-ai-lab-swc-ph-20260807.azure-api.net/models/gpt-4-1-mini/chat/completions",
+                            "apiKeyParameter": "aiLabApimKey",
+                            "apiKeyHeader": "Ocp-Apim-Subscription-Key",
+                            "maxOutputTokens": 10000,
+                            "temperature": 0.2
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "runAfter": {}
                 },
-                "host": {
-                  "connection": {
-                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                "Initialize_Variable_-_Evidence": {
+                  "type": "InitializeVariable",
+                  "inputs": {
+                    "variables": [
+                      {
+                        "name": "Evidence",
+                        "type": "Object",
+                        "value": {
+                          "normalizedIncident": {},
+                          "routing": {},
+                          "collectorOutputs": {
+                            "accounts": [],
+                            "devices": [],
+                            "signins": [],
+                            "alerts": [],
+                            "threatIntelligence": [],
+                            "defenderXdr": [],
+                            "reportedPhish": [],
+                            "pastIncidents": []
+                          },
+                          "kqlHistory": [],
+                          "errors": []
+                        }
+                      }
+                    ]
+                  },
+                  "runAfter": {}
+                },
+                "Initialize_Variable_-_AI_Logic": {
+                  "type": "InitializeVariable",
+                  "inputs": {
+                    "variables": [
+                      {
+                        "name": "AI Logic",
+                        "type": "Object",
+                        "value": {
+                          "prompts": {
+                            "system": "You are a concise cybersecurity incident triage assistant.",
+                            "user": ""
+                          },
+                          "outputs": {
+                            "raw": "",
+                            "validated": {},
+                            "actionPlan": {}
+                          },
+                          "validator": {
+                            "requireVerdict": true,
+                            "requireConfidence": true,
+                            "requireNextSteps": true
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "runAfter": {}
+                },
+                "Compose_Normalized_Incident_JSON": {
+                  "type": "Compose",
+                  "inputs": {
+                    "incidentArmId": "@triggerBody()?['object']?['id']",
+                    "incidentNumber": "@triggerBody()?['object']?['properties']?['incidentNumber']",
+                    "title": "@triggerBody()?['object']?['properties']?['title']",
+                    "severity": "@triggerBody()?['object']?['properties']?['severity']",
+                    "status": "@triggerBody()?['object']?['properties']?['status']",
+                    "createdTimeUtc": "@triggerBody()?['object']?['properties']?['createdTimeUtc']",
+                    "lastModifiedTimeUtc": "@triggerBody()?['object']?['properties']?['lastModifiedTimeUtc']",
+                    "description": "@triggerBody()?['object']?['properties']?['description']",
+                    "incidentUrl": "@triggerBody()?['object']?['properties']?['incidentUrl']",
+                    "providerName": "@triggerBody()?['object']?['properties']?['providerName']",
+                    "productName": "@triggerBody()?['object']?['properties']?['productName']",
+                    "providerIncidentId": "@triggerBody()?['object']?['properties']?['providerIncidentId']",
+                    "tactics": "@triggerBody()?['object']?['properties']?['tactics']",
+                    "techniques": "@triggerBody()?['object']?['properties']?['techniques']",
+                    "alertProductNames": "@triggerBody()?['object']?['properties']?['additionalData']?['alertProductNames']",
+                    "relatedEntities": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], triggerBody()?['object']?['properties']?['entities'], json('[]'))",
+                    "trigger": {
+                      "source": "@coalesce(triggerBody()?['object']?['properties']?['providerName'], triggerBody()?['object']?['properties']?['productName'], 'Unknown')",
+                      "isDefenderXdr": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['providerName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['productName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['additionalData']?['alertProductNames'], ''))), 'defender'))",
+                      "isReportedPhish": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'email reported as phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'reported phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'phishing'))",
+                      "hasAccountEntity": "@contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], triggerBody()?['object']?['properties']?['entities'], json('[]')))), 'account')"
+                    }
+                  },
+                  "runAfter": {
+                    "Initialize_Variable_-_Workflow": [
+                      "Succeeded"
+                    ],
+                    "Initialize_Variable_-_Evidence": [
+                      "Succeeded"
+                    ],
+                    "Initialize_Variable_-_AI_Logic": [
+                      "Succeeded"
+                    ]
                   }
                 },
-                "method": "post",
-                "path": "/Incidents/Comment"
+                "Compose_Evidence_Collector_Routing_JSON": {
+                  "type": "Compose",
+                  "inputs": {
+                    "routingVersion": "1.0",
+                    "normalizedIncidentAction": "Compose_Normalized_Incident_JSON",
+                    "runCollectors": {
+                      "account": "@contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], triggerBody()?['object']?['properties']?['entities'], json('[]')))), 'account')",
+                      "defenderXdr": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['providerName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['productName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['additionalData']?['alertProductNames'], ''))), 'defender'))",
+                      "reportedPhish": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'email reported as phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'reported phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'phishing'))",
+                      "pastIncidents": true
+                    },
+                    "parallelPlan": [
+                      {
+                        "name": "Account evidence",
+                        "enabled": "@contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], triggerBody()?['object']?['properties']?['entities'], json('[]')))), 'account')",
+                        "reason": "Run when the incident contains an Account entity.",
+                        "collectors": [
+                          "Account",
+                          "Signins",
+                          "Alerts",
+                          "PastIncidents"
+                        ]
+                      },
+                      {
+                        "name": "Defender XDR evidence",
+                        "enabled": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['providerName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['productName'], ''))), 'defender'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['additionalData']?['alertProductNames'], ''))), 'defender'))",
+                        "reason": "Run when the incident source or alert product indicates Microsoft Defender XDR.",
+                        "collectors": [
+                          "DefenderIncident",
+                          "DefenderAlerts",
+                          "DefenderEntities"
+                        ]
+                      },
+                      {
+                        "name": "Reported phishing evidence",
+                        "enabled": "@or(contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'email reported as phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'reported phish'), contains(toLower(string(coalesce(triggerBody()?['object']?['properties']?['title'], ''))), 'phishing'))",
+                        "reason": "Run when the incident title looks like an email reported as phishing workflow.",
+                        "collectors": [
+                          "EmailEvents",
+                          "UrlClickEvents",
+                          "EmailAttachmentInfo"
+                        ]
+                      },
+                      {
+                        "name": "Past incident evidence",
+                        "enabled": true,
+                        "reason": "Always check historical incidents for repeated users, devices, IPs, and similar titles.",
+                        "collectors": [
+                          "SecurityIncidentHistory"
+                        ]
+                      }
+                    ],
+                    "evidenceInputs": {
+                      "incidentArmId": "@outputs('Compose_Normalized_Incident_JSON')?['incidentArmId']",
+                      "title": "@outputs('Compose_Normalized_Incident_JSON')?['title']",
+                      "providerName": "@outputs('Compose_Normalized_Incident_JSON')?['providerName']",
+                      "productName": "@outputs('Compose_Normalized_Incident_JSON')?['productName']",
+                      "relatedEntities": "@outputs('Compose_Normalized_Incident_JSON')?['relatedEntities']"
+                    }
+                  },
+                  "runAfter": {
+                    "Compose_Normalized_Incident_JSON": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Stage_1_Output": {
+                  "type": "Compose",
+                  "inputs": {
+                    "stage": "Stage 1 - Normalize Incident",
+                    "normalizedIncident": "@outputs('Compose_Normalized_Incident_JSON')",
+                    "evidenceRouting": "@outputs('Compose_Evidence_Collector_Routing_JSON')",
+                    "initializedVariables": [
+                      "Workflow",
+                      "Evidence",
+                      "AI Logic"
+                    ]
+                  },
+                  "runAfter": {
+                    "Compose_Evidence_Collector_Routing_JSON": [
+                      "Succeeded"
+                    ]
+                  }
+                }
               },
+              "runAfter": {}
+            },
+            "Compose_Incident_Triage_Prompt": {
+            "inputs": "You are helping a SOC analyst triage one Microsoft Sentinel incident.\n\nReturn a short analyst note with:\n1. Verdict: Benign, Suspicious, Malicious, or Needs human review\n2. Confidence: 0-100\n3. Why: 3 short bullets\n4. Next steps: 3 short bullets\n\nUse only the normalized incident and routing details below. Do not invent evidence.\n\nStage 1 JSON:\n@{string(outputs('Stage_1_Output'))}",
               "runAfter": {
-                "Compose_AI_Triage_Comment": [
+                "Stage_1_-_Normalize_Incident_and_Prepare_Variables": [
                   "Succeeded"
                 ]
               },
-              "type": "ApiConnection"
-            },
-            "Compose_AI_Triage_Comment": {
-              "inputs": "<p><i>AI-generated triage assistance. Validate before taking action.</i></p>\n<p>@{replace(replace(replace(replace(take(outputs('Result_GPT_4_1_Mini'), 1800), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br/>')}</p>",
-              "runAfter": {
-                "Result_GPT_4_1_Mini": [
-                  "Succeeded",
-                  "Failed",
-                  "TimedOut",
-                  "Skipped"
-                ]
-              },
-              "type": "Compose"
-            },
-            "Compose_Incident_Triage_Prompt": {
-              "inputs": "You are helping a SOC analyst triage one Microsoft Sentinel incident.\n\nReturn a short analyst note with:\n1. Verdict: Benign, Suspicious, Malicious, or Needs human review\n2. Confidence: 0-100\n3. Why: 3 short bullets\n4. Next steps: 3 short bullets\n\nUse only the incident details below. Do not invent evidence.\n\nIncident number: @{triggerBody()?['object']?['properties']?['incidentNumber']}\nTitle: @{triggerBody()?['object']?['properties']?['title']}\nSeverity: @{triggerBody()?['object']?['properties']?['severity']}\nStatus: @{triggerBody()?['object']?['properties']?['status']}\nCreated UTC: @{triggerBody()?['object']?['properties']?['createdTimeUtc']}\nDescription: @{triggerBody()?['object']?['properties']?['description']}\nTactics: @{string(triggerBody()?['object']?['properties']?['tactics'])}\nTechniques: @{string(triggerBody()?['object']?['properties']?['techniques'])}",
-              "runAfter": {},
               "type": "Compose"
             },
             "HTTP_GPT_4_1_Mini": {
@@ -114,10 +294,7 @@
               },
               "runAfter": {
                 "Compose_Incident_Triage_Prompt": [
-                  "Succeeded",
-                  "Failed",
-                  "TimedOut",
-                  "Skipped"
+                  "Succeeded"
                 ]
               },
               "runtimeConfiguration": {
@@ -143,6 +320,39 @@
                 ]
               },
               "type": "Compose"
+            },
+            "Compose_AI_Triage_Comment": {
+              "inputs": "<p><i>AI-generated triage assistance. Validate before taking action.</i></p>\n<p>@{replace(replace(replace(replace(take(outputs('Result_GPT_4_1_Mini'), 1800), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), decodeUriComponent('%0A'), '<br/>')}</p>",
+              "runAfter": {
+                "Result_GPT_4_1_Mini": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
+                ]
+              },
+              "type": "Compose"
+            },
+            "Add_AI_triage_comment_to_incident": {
+              "inputs": {
+                "body": {
+                  "incidentArmId": "@triggerBody()?['object']?['id']",
+                  "message": "@outputs('Compose_AI_Triage_Comment')"
+                },
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "path": "/Incidents/Comment"
+              },
+              "runAfter": {
+                "Compose_AI_Triage_Comment": [
+                  "Succeeded"
+                ]
+              },
+              "type": "ApiConnection"
             }
           },
           "contentVersion": "1.0.0.0",
